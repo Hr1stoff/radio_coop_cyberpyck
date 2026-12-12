@@ -30,13 +30,21 @@ def station_config(public_ip, port, mount, data_directory):
     return destination
 
 
-def icecast_config(port, hostname, mount, directory, source_password):
+def icecast_config(port, hostname, mount, directory, source_password, live_password=None):
     root = XML.Element("icecast")
     XML.SubElement(root, "hostname").text = str(hostname)
     XML.SubElement(root, "fileserve").text = "0"
+    fallback = mount.replace("/coop-", "/standby-", 1)
+    mount_settings = {"mount-name": mount, "hidden": 1, "public": 0, "max-listeners": 4}
+    if live_password:
+        mount_settings.update({
+            "password": live_password,
+            "fallback-mount": fallback,
+            "fallback-override": 1,
+        })
     groups = {
         "limits": {
-            "clients": 16, "sources": 1, "queue-size": 65536,
+            "clients": 16, "sources": 2 if live_password else 1, "queue-size": 65536,
             "client-timeout": 30, "header-timeout": 10, "source-timeout": 10,
             "burst-size": 8192,
         },
@@ -47,11 +55,14 @@ def icecast_config(port, hostname, mount, directory, source_password):
             "admin-password": secrets.token_hex(24),
         },
         "listen-socket": {"port": port, "bind-address": "0.0.0.0"},
-        "mount": {"mount-name": mount, "hidden": 1, "public": 0, "max-listeners": 4},
+        "mount": mount_settings,
         "paths": {"logdir": directory, "webroot": directory, "adminroot": directory},
         "logging": {"accesslog": "access.log", "errorlog": "error.log", "loglevel": 2, "logsize": 1000},
     }
-    for name, entries in groups.items():
+    sections = list(groups.items())
+    if live_password:
+        sections.append(("mount", {"mount-name": fallback, "hidden": 1, "public": 0, "max-listeners": 4}))
+    for name, entries in sections:
         group = XML.SubElement(root, name)
         for key, value in entries.items():
             XML.SubElement(group, key).text = str(value)
@@ -106,13 +117,13 @@ def wait_for_http(port, path, expected, children):
     raise RuntimeError(f"Icecast did not respond{status} on port {port}")
 
 
-def route_key(directory):
-    path = directory / "listen-key"
+def persistent_key(directory, name, size):
+    path = directory / name
     if not path.exists():
-        path.write_text(secrets.token_hex(16) + "\n", encoding="ascii")
+        path.write_text(secrets.token_hex(size) + "\n", encoding="ascii")
     key = path.read_text(encoding="ascii").strip()
-    if len(key) != 32 or any(char not in "0123456789abcdef" for char in key):
-        raise ValueError(f"Invalid listen key in {path}")
+    if len(key) != size * 2 or any(char not in "0123456789abcdef" for char in key):
+        raise ValueError(f"Invalid key in {path}")
     return key
 
 
@@ -127,6 +138,8 @@ def main():
     parser.add_argument("--port", type=int, default=8765, help="TCP port, default 8765")
     parser.add_argument("--public-port", type=int, help="Port written to the game config, defaults to --port")
     parser.add_argument("--data-dir", type=Path, default=ROOT, help="Directory for state and station ZIP")
+    parser.add_argument("--input-mode", choices=("mp3", "live"), default="mp3",
+                        help="Play the file directly or accept a live source with the file as fallback")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("--port must be between 1024 and 65535")
@@ -151,17 +164,30 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     try:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        mount = f"/coop-{route_key(directory)}.mp3"
+        listen_key = persistent_key(directory, "listen-key", 16)
+        mount = f"/coop-{listen_key}.mp3"
         source_password = secrets.token_hex(24)
-        config = icecast_config(args.port, args.public_ip, mount, directory, source_password)
+        live_password = None
+        file_mount = mount
+        if args.input_mode == "live":
+            live_password = persistent_key(directory, "source-key", 24)
+            file_mount = f"/standby-{listen_key}.mp3"
+        config = icecast_config(args.port, args.public_ip, mount, directory, source_password, live_password)
         with ExitStack() as children:
             relay = children.enter_context(process([icecast, "-c", str(config)]))
             active = [("Icecast", relay)]
             wait_for_http(args.port, "/", None, active)
-            source = children.enter_context(process(ffmpeg_args(ffmpeg, args.track, args.port, mount, source_password)))
+            source = children.enter_context(
+                process(ffmpeg_args(ffmpeg, args.track, args.port, file_mount, source_password))
+            )
             active.append(("FFmpeg", source))
             wait_for_http(args.port, mount, 200, active)
             archive = station_config(args.public_ip, public_port, mount, data_directory)
+            if live_password:
+                live_config = data_directory / "VPS-Coop-Radio-source.json"
+                live_config.write_text(json.dumps({"mount": mount, "password": live_password}) + "\n",
+                                       encoding="utf-8")
+                print(f"Live source enabled with MP3 fallback. Private sender config: {live_config}", flush=True)
             print(f"Coop Radio is running on TCP {args.port}.", flush=True)
             print(f"Copy this station ZIP to both players: {archive}", flush=True)
             print("Press Ctrl+C to stop the broadcast.", flush=True)

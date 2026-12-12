@@ -9,6 +9,8 @@ services:
       - /media/track.mp3
       - --public-port
       - "${RADIO_PORT:-8765}"
+      - --input-mode
+      - "${RADIO_INPUT_MODE:-mp3}"
       - --data-dir
       - /data
     ports:
