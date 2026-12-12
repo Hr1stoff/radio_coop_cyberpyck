@@ -1,0 +1,16 @@
+{
+  "displayName": "90.1 Coop Radio",
+  "fm": 90.1,
+  "volume": 1.0,
+  "icon": "UIIcon.alcohol_absynth",
+  "customIcon": {
+    "inkAtlasPath": "",
+    "inkAtlasPart": "",
+    "useCustom": false
+  },
+  "streamInfo": {
+    "streamURL": "http://127.0.0.1:8765/radio.mp3",
+    "isStream": true
+  },
+  "order": []
+}

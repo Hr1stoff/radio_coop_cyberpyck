@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!server/
+!server/start_vps.py
+!server/station.json

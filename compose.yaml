@@ -1,0 +1,21 @@
+name: coop-radio
+
+services:
+  radio:
+    build: .
+    init: true
+    command:
+      - "${RADIO_PUBLIC_IP:-127.0.0.1}"
+      - /media/track.mp3
+      - --public-port
+      - "${RADIO_PORT:-8765}"
+      - --data-dir
+      - /data
+    ports:
+      - "${RADIO_BIND_IP:-127.0.0.1}:${RADIO_PORT:-8765}:8765/tcp"
+    volumes:
+      - ./media:/media:ro
+      - radio-data:/data
+
+volumes:
+  radio-data:
