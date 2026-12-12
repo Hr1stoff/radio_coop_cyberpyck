@@ -27,6 +27,9 @@ def station_config(public_ip, port, mount, data_directory):
     destination = data_directory / "VPS-Coop-Radio-station.zip"
     with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
         archive.writestr(STATION_PATH, json.dumps(config, indent=2) + "\n")
+        if not IPv4Address(public_ip).is_loopback:
+            installer = ROOT / "Install-Coop-Radio.cmd"
+            archive.write(installer, installer.name)
     return destination
 
 
